@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boboto</title>
+<meta name="theme-color" content="#CFE5C3">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#EDF3E9;color:#1C2333;font-family:system-ui,sans-serif}
+main{max-width:440px;margin:0 auto;padding:32px 20px}
+h1{color:#2F4F2A;margin:0 0 8px}
+form{display:flex;flex-direction:column;gap:14px;margin-top:20px}
+label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:14px}
+input,textarea{font:16px system-ui,sans-serif;padding:14px;border:1px solid #6B7F65;border-radius:14px;background:#fff}
+button{font:600 16px system-ui,sans-serif;min-height:50px;border:0;border-radius:14px;background:#47713F;color:#fff}
+button.lien{background:transparent;color:#2F4F2A}
+button:disabled{opacity:.6}
+#message{min-height:1.4em;font-weight:600}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>boboto</h1>
+  <p id="message" role="status"></p>
+
+  <section id="acces" hidden>
+    <form id="formAcces">
+      <label id="champNom" hidden>Nom complet<input id="nom" maxlength="80" autocomplete="name"></label>
+      <label>Adresse e-mail<input id="email" type="email" required autocomplete="email"></label>
+      <label>Mot de passe (8 caractères au minimum)<input id="mdp" type="password" required minlength="8"></label>
+      <button id="valider">Se connecter</button>
+      <button type="button" class="lien" id="bascule">Nouveau ? Créer un compte</button>
+    </form>
+  </section>
+
+  <section id="profil" hidden>
+    <form id="formProfil">
+      <label>Nom complet<input id="pNom" required maxlength="80"></label>
+      <label>Ville<input id="pVille" maxlength="80"></label>
+      <label>Je peux enseigner<textarea id="pEnseigne" rows="3" maxlength="300"></textarea></label>
+      <label>Je veux apprendre<textarea id="pApprend" rows="3" maxlength="300"></textarea></label>
+      <button id="enregistrer">Enregistrer mon profil</button>
+      <button type="button" class="lien" id="sortir">Se déconnecter</button>
+    </form>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const dire = (texte) => { $('message').textContent = texte; };
+let inscription = false;
+
+if (!window.supabase) {
+  dire('Connexion impossible. Vérifie Internet puis recharge la page.');
+} else if (!SUPABASE_URL.startsWith('https://')) {
+  dire('Il manque les réglages dans le fichier config.js.');
+} else {
+  demarrer(window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY));
+}
+
+function demarrer(db) {
+  let utilisateur = null;
+
+  async function afficher(session) {
+    utilisateur = session ? session.user : null;
+    $('acces').hidden = !!utilisateur;
+    $('profil').hidden = !utilisateur;
+    if (!utilisateur) return;
+    $('formProfil').reset();
+    $('enregistrer').disabled = true;
+    const { data, error } = await db.from('profiles').select('*').eq('id', utilisateur.id).maybeSingle();
+    if (error) return dire('Erreur de chargement : ' + error.message);
+    $('pNom').value = data?.full_name ?? utilisateur.user_metadata.full_name ?? '';
+    $('pVille').value = data?.city ?? '';
+    $('pEnseigne').value = data?.teaches ?? '';
+    $('pApprend').value = data?.learns ?? '';
+    $('enregistrer').disabled = false;
+  }
+
+  $('bascule').onclick = () => {
+    inscription = !inscription;
+    $('champNom').hidden = !inscription;
+    $('nom').required = inscription;
+    $('valider').textContent = inscription ? 'Créer mon compte' : 'Se connecter';
+    $('bascule').textContent = inscription ? 'Déjà inscrit ? Se connecter' : 'Nouveau ? Créer un compte';
+    dire('');
+  };
+
+  $('formAcces').onsubmit = async (e) => {
+    e.preventDefault();
+    $('valider').disabled = true;
+    dire('Patiente…');
+    const identifiants = { email: $('email').value.trim(), password: $('mdp').value };
+    const { data, error } = inscription
+      ? await db.auth.signUp({ ...identifiants, options: { data: { full_name: $('nom').value.trim() } } })
+      : await db.auth.signInWithPassword(identifiants);
+    $('valider').disabled = false;
+    if (error) return dire('Erreur : ' + error.message);
+    dire(data.session ? '' : 'Compte créé. Confirme ton adresse par e-mail avant de te connecter.');
+  };
+
+  $('formProfil').onsubmit = async (e) => {
+    e.preventDefault();
+    $('enregistrer').disabled = true;
+    const { error } = await db.from('profiles').upsert({
+      id: utilisateur.id,
+      full_name: $('pNom').value.trim(),
+      city: $('pVille').value.trim(),
+      teaches: $('pEnseigne').value.trim(),
+      learns: $('pApprend').value.trim()
+    });
+    $('enregistrer').disabled = false;
+    dire(error ? 'Erreur : ' + error.message : 'Profil enregistré ✓');
+  };
+
+  $('sortir').onclick = async () => { await db.auth.signOut(); dire(''); };
+
+  let dernier;
+  db.auth.onAuthStateChange((_evenement, session) => {
+    const id = session?.user.id ?? null;
+    if (id === dernier) return;
+    dernier = id;
+    setTimeout(() => afficher(session), 0);
+  });
+}
+</script>
+</body>
+</html>
