@@ -19,6 +19,13 @@ button{font:600 16px system-ui,sans-serif;min-height:50px;border:0;border-radius
 button.lien{background:transparent;color:#2F4F2A}
 button:disabled{opacity:.6}
 #message{min-height:1.4em;font-weight:600}
+nav{display:flex;gap:8px;margin-bottom:16px}
+nav button{flex:1;background:#fff;color:#2F4F2A}
+nav button.actif{background:#47713F;color:#fff}
+select{font:16px system-ui,sans-serif;padding:14px;border:1px solid #6B7F65;border-radius:14px;background:#fff}
+article{background:#fff;border-radius:16px;padding:16px;margin-top:12px}
+article small{display:block;color:#5B6478;margin:2px 0 8px}
+article p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -35,6 +42,17 @@ button:disabled{opacity:.6}
       <button id="valider">Se connecter</button>
       <button type="button" class="lien" id="bascule">Nouveau ? Créer un compte</button>
     </form>
+  </section>
+
+  <nav id="menu" hidden><button type="button" id="versAccueil">Accueil</button><button type="button" id="versProfil">Mon profil</button></nav>
+
+  <section id="accueil" hidden>
+    <form id="formPost">
+      <label>Type<select id="genre"><option>Publication</option><option>Leçon</option><option>Demande d'aide</option></select></label>
+      <label>Que veux-tu partager ?<textarea id="texte" rows="3" required maxlength="2000"></textarea></label>
+      <button id="publier">Publier</button>
+    </form>
+    <div id="fil"></div>
   </section>
 
   <section id="profil" hidden>
@@ -70,7 +88,11 @@ function demarrer(db) {
   async function afficher(session) {
     utilisateur = session ? session.user : null;
     $('acces').hidden = !!utilisateur;
-    $('profil').hidden = !utilisateur;
+    $('menu').hidden = !utilisateur;
+    $('profil').hidden = true;
+    $('accueil').hidden = true;
+    $('fil').replaceChildren();
+    $('formPost').reset();
     if (!utilisateur) return;
     $('formProfil').reset();
     $('enregistrer').disabled = true;
@@ -81,7 +103,63 @@ function demarrer(db) {
     $('pEnseigne').value = data?.teaches ?? '';
     $('pApprend').value = data?.learns ?? '';
     $('enregistrer').disabled = false;
+    ouvrir(data ? 'accueil' : 'profil');
+    if (!data) dire('Enregistre ton profil pour commencer à publier.');
   }
+
+  function ouvrir(page) {
+    $('accueil').hidden = page !== 'accueil';
+    $('profil').hidden = page !== 'profil';
+    $('versAccueil').className = page === 'accueil' ? 'actif' : '';
+    $('versProfil').className = page === 'profil' ? 'actif' : '';
+    dire('');
+    if (page === 'accueil') charger();
+  }
+  $('versAccueil').onclick = () => ouvrir('accueil');
+  $('versProfil').onclick = () => ouvrir('profil');
+
+  function element(nom, texte) {
+    const e = document.createElement(nom);
+    e.textContent = texte;
+    return e;
+  }
+
+  async function charger() {
+    const { data, error } = await db.from('posts')
+      .select('id, author_id, kind, body, created_at, profiles(full_name)')
+      .order('created_at', { ascending: false }).limit(50);
+    if (error) return dire('Erreur de chargement : ' + error.message);
+    $('fil').replaceChildren(...data.map((p) => {
+      const carte = element('article', '');
+      const date = new Date(p.created_at).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' });
+      carte.append(element('strong', p.profiles?.full_name ?? 'Membre'), element('small', p.kind + ' · ' + date), element('p', p.body));
+      if (p.author_id === utilisateur.id) {
+        const effacer = element('button', 'Supprimer');
+        effacer.className = 'lien';
+        effacer.onclick = async () => {
+          if (!confirm('Supprimer cette publication ?')) return;
+          const { error: echec } = await db.from('posts').delete().eq('id', p.id);
+          if (echec) return dire('Erreur : ' + echec.message);
+          charger();
+        };
+        carte.append(effacer);
+      }
+      return carte;
+    }));
+  }
+
+  $('formPost').onsubmit = async (e) => {
+    e.preventDefault();
+    const body = $('texte').value.trim();
+    if (!body) return;
+    $('publier').disabled = true;
+    const { error } = await db.from('posts').insert({ kind: $('genre').value, body });
+    $('publier').disabled = false;
+    if (error) return dire('Erreur : ' + error.message);
+    $('formPost').reset();
+    dire('Publié ✓');
+    charger();
+  };
 
   $('bascule').onclick = () => {
     inscription = !inscription;
@@ -116,7 +194,9 @@ function demarrer(db) {
       learns: $('pApprend').value.trim()
     });
     $('enregistrer').disabled = false;
-    dire(error ? 'Erreur : ' + error.message : 'Profil enregistré ✓');
+    if (error) return dire('Erreur : ' + error.message);
+    ouvrir('accueil');
+    dire('Profil enregistré ✓');
   };
 
   $('sortir').onclick = async () => { await db.auth.signOut(); dire(''); };
